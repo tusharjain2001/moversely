@@ -36,6 +36,12 @@ with the inland charge per band column: a number = the tab's price plus that cha
 in one list keeps the higher charge. Rows are found by their label, so sales can add or move rows.
 If a sheet can't be read, the last good copy is used.
 
+Door-to-door tab (Australia FCL, rule from sales 2026-11-30): a tab without "Quote Amount (SGD)" that has
+the rows "Origin - Total Cost (SGD)", "Freight all in Rate (SGD)" and, below a row "Destination Service
+Cost", one row per city: column A the city, column B its port, then the city's destination cost per band.
+Each city's price = origin + freight + its destination cost, plus a margin of DOOR_MARGIN (10%) of that.
+The list ends at the first empty row; a city listed twice keeps the higher price in each band.
+
 Which price a city gets (sales rules, 2026-11-10):
     Console: when the sheet has a port tab, only from it (India: Console always via Chennai, i.e.
     Chennai's price plus the city's inland charge); Console columns in the other tabs (hidden in
@@ -104,6 +110,8 @@ PARTS = {
     "margin": "margin (sgd)",
 }
 PORT_TAB = re.compile(r"\(\s*poe\s*:", re.I)  # "Singapore to India (POE: Chennai)"
+DOOR_HEADER = "destination service cost"
+DOOR_MARGIN = 0.10  # door-to-door tabs: margin = 10% of origin + freight + destination (sales, 2026-11-30)
 
 _cache: dict[str, tuple[float, dict]] = {}  # route -> (read at, sheet from _read_sheet)
 _lock = threading.Lock()
@@ -203,6 +211,47 @@ def _parse_tab(title: str, rows: list[list]) -> tuple[str, str, dict, dict] | No
     return origin.strip().lower(), city, tab, {**inside, **whole}  # a whole row name beats a name inside another row
 
 
+def _parse_door_tab(title: str, rows: list[list]) -> tuple[str, dict] | None:
+    """(origin, {city: tab}) from a door-to-door tab (see the module notes), or None if it isn't one."""
+    origin, sep, _ = title.strip().partition(" to ")
+    if not sep:
+        return None
+    label = {str(r[0]).strip().lower(): r for r in rows if r}
+    bands, types = label.get("volume in cft"), label.get("line item", [])
+    origin_row, freight_row = label.get(PARTS["origin"]), label.get(PARTS["freight"])
+    start = next((i for i, r in enumerate(rows) if r and str(r[0]).strip().lower() == DOOR_HEADER), None)
+    if not (bands and origin_row and freight_row and start is not None):
+        return None
+    cols, kind = [], ""
+    for i in range(1, len(bands)):
+        kind = str(types[i]).strip() if i < len(types) and str(types[i]).strip() else kind  # merged header cells
+        rng = _band(bands[i])
+        if rng and kind.lower() in SHIPMENT and _num(origin_row, i) > 0 and _num(freight_row, i) > 0:
+            cols.append((i, rng, kind))
+    cities = {}
+    for r in rows[start + 1:]:
+        if not any(str(x).strip() for x in r):
+            if cities:
+                break  # the first empty row after the cities ends the list
+            continue
+        key = _city_key(r[0])
+        found = {b["col"]: b for b in cities[key]["bands"]} if key in cities else {}
+        for i, rng, kind in cols:
+            dest = r[i] if i < len(r) else None  # empty or "#N/A" = no price for this city in that band
+            if not isinstance(dest, (int, float)) or isinstance(dest, bool) or dest < 0:
+                continue
+            parts = {"origin": _num(origin_row, i), "freight": _num(freight_row, i), "destination": dest}
+            parts["margin"] = sum(parts.values()) * DOOR_MARGIN
+            price = sum(parts.values())
+            if i not in found or price > found[i]["price"]:
+                found[i] = {"label": str(bands[i]).strip(), "range": rng, "type": kind, "price": price, "parts": parts, "col": i}
+        if key and found:
+            port = cities[key]["port"] if key in cities else (str(r[1]).strip() if len(r) > 1 else "")
+            cities[key] = {"tab": title.strip(), "port": port, "port_tab": False,
+                           "bands": sorted(found.values(), key=lambda b: b["col"])}
+    return (origin.strip().lower(), cities) if cities else None
+
+
 def _read_sheet(sheet_id: str) -> dict:
     headers = {"Authorization": f"Bearer {_token()}"}
     with httpx.Client(timeout=20, headers=headers) as client:
@@ -216,12 +265,19 @@ def _read_sheet(sheet_id: str) -> dict:
 
 
 def _index(tabs) -> dict:
-    """{own: {(origin, city): tab}, lists: [(origin, tab, extras)], origins, port_tab_origins, biggest}
-    from (title, rows) pairs."""
-    own, lists, origins, port_tab_origins, biggest, parsed_tabs = {}, [], set(), set(), 0, []
+    """{own: {(origin, city): tab}, door: {(origin, city): [tab]}, lists: [(origin, tab, extras)], origins,
+    port_tab_origins, biggest} from (title, rows) pairs."""
+    own, door, lists, origins, port_tab_origins, biggest, parsed_tabs = {}, {}, [], set(), set(), 0, []
     for title, rows in tabs:
         parsed = _parse_tab(title, rows)
         if not parsed:
+            door_tab = _parse_door_tab(title, rows)
+            if door_tab:
+                origin, cities = door_tab
+                origins.add(origin)
+                for city, tab in cities.items():
+                    door.setdefault((origin, city), []).append(tab)
+                    biggest = max([biggest, *(b["range"][1] for b in tab["bands"])])
             continue
         origin, city, tab, extras = parsed
         parsed_tabs.append((origin, tab))
@@ -239,7 +295,8 @@ def _index(tabs) -> dict:
         port_key = _city_key(tab["port"])
         if port_key:
             own.setdefault((origin, port_key), tab)
-    return {"own": own, "lists": lists, "origins": origins, "port_tab_origins": port_tab_origins, "biggest": biggest}
+    return {"own": own, "door": door, "lists": lists, "origins": origins, "port_tab_origins": port_tab_origins,
+            "biggest": biggest}
 
 
 def _tabs(route: str) -> dict:
@@ -270,10 +327,10 @@ def price(route: str, origin: str, city: str, cft: float) -> dict:
     usable = lambda tab, b: b["type"] != "Console" or tab["port_tab"] or not port_only  # Console only via the port tab
 
     own = sheet["own"].get((origin, key))
-    own_types = {b["type"] for b in own["bands"] if usable(own, b)} if own else set()
-    priced = []  # (tab, band, inland charge, via): the city's own tab first, then each list it is in
-    if own:
-        priced += [(own, b, 0, None) for b in own["bands"] if usable(own, b)]
+    mine = ([own] if own else []) + sheet["door"].get((origin, key), [])  # tabs that price this city directly
+    own_types = {b["type"] for t in mine for b in t["bands"] if usable(t, b)}
+    # (tab, band, inland charge, via): the city's own tabs first, then each list it is in
+    priced = [(t, b, 0, None) for t in mine for b in t["bands"] if usable(t, b)]
     for o, tab, extras in sheet["lists"]:
         charges = extras.get(key) if o == origin and tab is not own else None
         if charges:

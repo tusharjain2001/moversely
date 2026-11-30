@@ -89,12 +89,14 @@ from the sheet's subtotal rows (empty Margin = 0), shown on the India quotation 
   says "no online price for this city yet"); "volume" only above the biggest band (2100 CFT). Tabs read to row 500.
   Sheet issue reported 2026-11-10: Mumbai list 40' FCL 1001–1500 inland charges all include ~SGD 1,146 extra.
   **Australia** (2026-11-16, site `Desktop\moving-to-australia`, chat `sites/australia.txt`): sheet "Singapore to
-  Australia Export" (from Muthu; Google Sheet shared with the robot 2026-11-16, read test OK and prices match his xlsx;
-  until `australia=<id>` is in `PRICE_SHEETS` on EC2 the page offers a quote request). Console only for now: tab "Singapore to Australia Console" (POE: Sydney) + "Sydney to
+  Australia Export" (from Muthu, still a draft; shared with the robot; `australia=<id>` in `PRICE_SHEETS` on EC2 and
+  live since 2026-11-16, prices match his xlsx, India unchanged). Console: tab "Singapore to Australia Console" (POE: Sydney) + "Sydney to
   Other Cities" list. Its title names no city, so a tab now also prices its POE port city when no tab is named after
   it (India gains only the harmless keys nhavasheva / icdbangalore; India prices checked unchanged). Aliases for the
-  sheet typos Hobrat / Alice Spings. The FCL tab (destination charges per city, not in the Quote Amount) is not
-  priced: sales will rework it, then the code may need changes. The page maps a Google-picked suburb to the nearest
+  sheet typos Hobrat / Alice Spings. **FCL** (2026-11-30, Muthu's rule): tab "Singapore to Australia FCL" has no Quote
+  Amount, so it is a "door-to-door tab": per city row under "Destination Service Cost" (col B = POE, e.g. Perth via
+  Fremantle), price = (Origin Total + Freight all-in + the city's destination cost) + 10% margin (`DOOR_MARGIN`);
+  20' FCL 351–1000, 40' FCL 1001–2100 CFT, so 351–600 offers Console and 20' FCL. India checked unchanged. The page maps a Google-picked suburb to the nearest
   sheet city within 50 km (to confirm with sales).
   **Payment amount is set by our server:** `POST /ai/payment` (`ai/survey/payments.py`) gets only the chosen option,
   looks the price up in the sheet again (409 `price_changed` if it differs from what the page showed), then calls
