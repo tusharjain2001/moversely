@@ -19,6 +19,12 @@ from .detect import Detector, Namer, Segmenter
 # Bigger models are more accurate but slower. The default suits a cloud GPU;
 # set SURVEY_DEPTH=Ruicheng/moge-2-vitb-normal for small local GPUs.
 DEPTH_WEIGHTS = os.environ.get("SURVEY_DEPTH", "Ruicheng/moge-2-vitl-normal")
+# On 2026-12-11 these repos dropped their weights (moved to microsoft/, now CC BY-NC-SA, non-commercial).
+# These earlier commits still hold the MIT-licensed weights the survey was built on.
+DEPTH_REVISIONS = {
+    "Ruicheng/moge-2-vitl-normal": "cb0e8bbd6b1e243589717c78e750b1ba4c093acf",
+    "Ruicheng/moge-2-vitb-normal": "ca5f0e07ff01d3e5a364c1d954ed12ee1814b368",
+}
 
 
 @dataclass
@@ -65,7 +71,7 @@ def get_models() -> Models:
     detector = Detector(names, device, fp16)
     namer = Namer(names, device)
     segmenter = Segmenter(device)
-    depth = MoGeModel.from_pretrained(DEPTH_WEIGHTS).to(device).eval()
+    depth = MoGeModel.from_pretrained(DEPTH_WEIGHTS, revision=DEPTH_REVISIONS.get(DEPTH_WEIGHTS)).to(device).eval()
 
     _models = Models(detector, namer, segmenter, depth, device, class_to_item, fp16)
     return _models

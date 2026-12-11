@@ -38,7 +38,8 @@ gpu_image = (
     .pip_install(
         "transformers==5.20.1",
         "timm==1.0.30",
-        "git+https://github.com/microsoft/MoGe.git",
+        # Pinned: the commit the working Nov 2026 image was built with (later commits point to the non-commercial weights).
+        "git+https://github.com/microsoft/MoGe.git@74fbce054ebed49800de42d0ad0e83495065719a",
         "opencv-python-headless",
         "scipy",
         "sqlalchemy==2.0.55",
